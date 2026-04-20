@@ -191,8 +191,8 @@ class DataConverterGUI:
         mode_frame.grid(row=0, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=9)
         
         ttk.Radiobutton(mode_frame, text="生产数据 ", variable=self.process_mode, value="production").grid(row=0, column=0, sticky=tk.W, pady=3, padx=(15, 30))
-        ttk.Radiobutton(mode_frame, text="西欧hOn数据 ", variable=self.process_mode, value="europe").grid(row=0, column=1, sticky=tk.W, pady=4, padx=(0, 15))
-        ttk.Checkbutton(mode_frame, text="excel格式适配", variable=self.excel_adaptation).grid(row=0, column=2, sticky=tk.W, pady=4, padx=(15, 0))
+        ttk.Radiobutton(mode_frame, text="西欧hOn数据 ", variable=self.process_mode, value="europe").grid(row=0, column=1, sticky=tk.W, pady=4, padx=(0, 30))
+        ttk.Checkbutton(mode_frame, text="excel格式适配 ", variable=self.excel_adaptation).grid(row=0, column=2, sticky=tk.W, pady=4, padx=(0, 15))
         
         # 文件选择部分
         file_frame = ttk.LabelFrame(main_frame, text="文件选择", padding="10")
@@ -259,7 +259,6 @@ class DataConverterGUI:
         self.root.rowconfigure(0, weight=1)
         main_frame.columnconfigure(1, weight=1)
         main_frame.rowconfigure(4, weight=1)
-        mode_frame.columnconfigure(1, weight=1)
         file_frame.columnconfigure(1, weight=1)
         info_frame.columnconfigure(1, weight=1)
         info_frame.columnconfigure(3, weight=1)
