@@ -2,9 +2,12 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import re
 import os
+import time
+import random
 from datetime import datetime
 import ctypes
 import threading
+import tempfile
 
 # 延迟导入大数据处理库，只在需要时加载
 pandas_loaded = False
@@ -119,6 +122,7 @@ class DataConverterGUI:
         self.haier_po = tk.StringVar()
         self.chip_model = tk.StringVar()
         self.process_mode = tk.StringVar(value="production")
+        self.excel_adaptation = tk.BooleanVar(value=False)
         
         # 标记初始化完成
         self.initialization_complete = True
@@ -188,6 +192,7 @@ class DataConverterGUI:
         
         ttk.Radiobutton(mode_frame, text="生产数据 ", variable=self.process_mode, value="production").grid(row=0, column=0, sticky=tk.W, pady=3, padx=(15, 30))
         ttk.Radiobutton(mode_frame, text="西欧hOn数据 ", variable=self.process_mode, value="europe").grid(row=0, column=1, sticky=tk.W, pady=4, padx=(0, 15))
+        ttk.Checkbutton(mode_frame, text="excel格式适配", variable=self.excel_adaptation).grid(row=0, column=2, sticky=tk.W, pady=4, padx=(15, 0))
         
         # 文件选择部分
         file_frame = ttk.LabelFrame(main_frame, text="文件选择", padding="10")
@@ -533,13 +538,113 @@ class DataConverterGUI:
         
         return output_data, output_columns, error_records, skipped_records, mac_validation_errors
 
-    def convert_data(self):
+    def perform_excel_adaptation(self, input_file):
+        """
+        执行Excel格式适配：
+        1. 打开输入路径的表格，检索表格前三行数据
+        2. 找到以"DH"开头（长度>12）和"Build Date-"开头的两列数据
+        3. 提取这两列数据，创建临时文件，表头命名为"主码号"和"子码号"
+        4. 返回临时文件路径
+        """
+        pd = lazy_import_pandas()
+        
+        self.log("开始执行Excel格式适配...")
+        
         try:
-            input_file = self.input_file.get()
+            if input_file.endswith('.csv'):
+                df = pd.read_csv(input_file, header=None)
+            else:
+                try:
+                    df = pd.read_excel(input_file, engine='openpyxl', header=None)
+                except Exception as e:
+                    self.log(f"使用openpyxl读取失败: {e}")
+                    try:
+                        df = pd.read_excel(input_file, engine='xlrd', header=None)
+                    except Exception as e2:
+                        self.log(f"使用xlrd读取也失败: {e2}")
+                        raise Exception("无法读取Excel文件")
+            
+            self.log(f"成功读取文件，共有 {len(df)} 行数据")
+            
+            dh_col_index = None
+            build_date_col_index = None
+            
+            rows_to_check = min(3, len(df))
+            for col in df.columns:
+                for row_idx in range(rows_to_check):
+                    cell_value = df.iloc[row_idx, col]
+                    if pd.isna(cell_value):
+                        continue
+                    
+                    cell_str = str(cell_value).strip()
+                    
+                    if cell_str.startswith('DH') and len(cell_str) > 12:
+                        dh_col_index = col
+                        self.log(f"找到DH列: 列索引 {col}, 第 {row_idx + 1} 行, 值: {cell_str}")
+                    
+                    if cell_str.startswith('Build Date-'):
+                        build_date_col_index = col
+                        self.log(f"找到Build Date-列: 列索引 {col}, 第 {row_idx + 1} 行, 值: {cell_str}")
+            
+            if dh_col_index is None:
+                raise Exception("未找到以'DH'开头且长度大于12的列")
+            if build_date_col_index is None:
+                raise Exception("未找到以'Build Date-'开头的列")
+            
+            self.log(f"提取数据列: DH列={dh_col_index}, Build Date-列={build_date_col_index}")
+            
+            extracted_data = []
+            for idx, row in df.iterrows():
+                dh_value = row[dh_col_index]
+                build_date_value = row[build_date_col_index]
+                
+                if pd.isna(dh_value) and pd.isna(build_date_value):
+                    continue
+                
+                dh_str = str(dh_value).strip() if not pd.isna(dh_value) else ''
+                build_date_str = str(build_date_value).strip() if not pd.isna(build_date_value) else ''
+                
+                extracted_data.append({
+                    '主码号': dh_str,
+                    '子码号': build_date_str
+                })
+            
+            if not extracted_data:
+                raise Exception("未提取到有效数据")
+            
+            temp_df = pd.DataFrame(extracted_data, columns=['主码号', '子码号'])
+            
+            temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.xlsx')
+            temp_file_path = temp_file.name
+            temp_file.close()
+            
+            Workbook, dataframe_to_rows = lazy_import_openpyxl()
+            wb = Workbook()
+            ws = wb.active
+            
+            for r in dataframe_to_rows(temp_df, index=False, header=True):
+                ws.append(r)
+            
+            wb.save(temp_file_path)
+            
+            self.log(f"Excel格式适配完成，临时文件已创建: {temp_file_path}")
+            self.log(f"共提取 {len(temp_df)} 行数据")
+            
+            return temp_file_path
+            
+        except Exception as e:
+            self.log_error(f"Excel格式适配失败: {e}")
+            raise
+
+    def convert_data(self):
+        temp_file_path = None
+        try:
+            original_input_file = self.input_file.get()
             output_file = self.output_file.get()
             mode = self.process_mode.get()
+            use_excel_adaptation = self.excel_adaptation.get()
             
-            if not input_file:
+            if not original_input_file:
                 messagebox.showerror("错误", "请选择输入文件")
                 return
                 
@@ -547,6 +652,14 @@ class DataConverterGUI:
                 messagebox.showerror("错误", "请选择输出文件")
                 return
                 
+            if use_excel_adaptation:
+                self.log("已启用Excel格式适配模式")
+                temp_file_path = self.perform_excel_adaptation(original_input_file)
+                input_file = temp_file_path
+                self.log(f"使用临时文件作为数据源: {input_file}")
+            else:
+                input_file = original_input_file
+            
             self.log(f"开始转换数据 (模式: {'生产数据' if mode == 'production' else '西欧hOn数据'})...")
             self.log(f"输入文件: {input_file}")
             self.log(f"输出文件: {output_file}")
@@ -838,6 +951,13 @@ class DataConverterGUI:
         except Exception as e:
             self.log(f"转换过程中出错: {e}")
             messagebox.showerror("错误", f"转换过程中出错: {e}")
+        finally:
+            if temp_file_path and os.path.exists(temp_file_path):
+                try:
+                    os.remove(temp_file_path)
+                    self.log(f"已清理临时文件: {temp_file_path}")
+                except Exception as e:
+                    self.log(f"清理临时文件失败: {e}")
 
 def main():
     # 创建主窗口
